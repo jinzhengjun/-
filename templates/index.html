@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>双色球号码监控</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<div class="page">
+  <header class="hero">
+    <div>
+      <div class="tag">SSQ Monitor</div>
+      <h1>双色球号码监控</h1>
+      <p>录入一组或多组号码，系统每天早上 9:30 点自动拉取公开开奖数据，完成中奖比对与金额记录。</p>
+    </div>
+    <div class="hero-card">
+      <div class="small-label">任务时间</div>
+      <div class="big-time">9:30</div>
+      <div class="small-label">Asia/Shanghai</div>
+    </div>
+  </header>
+
+  <section class="card input-card">
+    <div class="card-title">
+      <h2>录入号码</h2>
+      <span>支持每行一组</span>
+    </div>
+
+    <div class="form-row">
+      <input id="name" placeholder="号码名称，例如：我的号码" />
+    </div>
+
+    <textarea id="numbers" placeholder="示例：
+01 05 09 12 22 31 + 08
+03 07 11 16 25 30 + 12
+01,02,03,04,05,06,07"></textarea>
+
+    <div class="actions">
+      <button onclick="saveTickets()">保存号码</button>
+      <button class="secondary" onclick="runNow()">立即执行监控</button>
+      <button class="ghost" onclick="loadAll()">刷新数据</button>
+    </div>
+
+    <div class="tips">
+      红球：6 个，范围 01-33，不能重复；蓝球：1 个，范围 01-16。
+    </div>
+  </section>
+
+  <section class="grid">
+    <div class="card">
+      <div class="card-title">
+        <h2>我的号码</h2>
+        <span id="ticketCount">0 组</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+          <tr>
+            <th>名称</th>
+            <th>红球</th>
+            <th>蓝球</th>
+            <th>创建时间</th>
+            <th>操作</th>
+          </tr>
+          </thead>
+          <tbody id="ticketTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <h2>最新开奖</h2>
+        <span>最近 50 期</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+          <tr>
+            <th>期号</th>
+            <th>日期</th>
+            <th>号码</th>
+            <th>销售额</th>
+            <th>奖池</th>
+          </tr>
+          </thead>
+          <tbody id="drawTable"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-title">
+      <h2>中奖监控结果</h2>
+      <span>最近 200 条</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+        <tr>
+          <th>期号</th>
+          <th>开奖日期</th>
+          <th>号码名称</th>
+          <th>开奖号码</th>
+          <th>命中红球</th>
+          <th>命中蓝球</th>
+          <th>等级</th>
+          <th>金额</th>
+          <th>检查时间</th>
+        </tr>
+        </thead>
+        <tbody id="resultTable"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+function showToast(message, type = "ok") {
+  const toast = document.getElementById("toast");
+  toast.innerText = message;
+  toast.className = `toast show ${type}`;
+  setTimeout(() => toast.className = "toast", 2400);
+}
+
+function money(v) {
+  if (!v || Number(v) === 0) return "-";
+  return Number(v).toLocaleString() + " 元";
+}
+
+function textMoney(v) {
+  if (!v) return "-";
+  const n = Number(String(v).replaceAll(",", ""));
+  if (Number.isNaN(n)) return v;
+  return n.toLocaleString();
+}
+
+function renderRedBalls(redNumbers) {
+  if (!redNumbers) return "-";
+  return redNumbers.split(",").map(n => `<span class="ball red">${n}</span>`).join("");
+}
+
+function renderBalls(redNumbers, blueNumber) {
+  return renderRedBalls(redNumbers) + `<span class="ball blue">${blueNumber || "-"}</span>`;
+}
+
+async function saveTickets() {
+  const name = document.getElementById("name").value.trim();
+  const text = document.getElementById("numbers").value;
+  const numbers = text.split("\n").map(x => x.trim()).filter(Boolean);
+
+  if (numbers.length === 0) {
+    showToast("请先输入至少一组号码", "error");
+    return;
+  }
+
+  const res = await fetch("/api/tickets", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({name, numbers})
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    showToast(data.error || "保存失败", "error");
+    return;
+  }
+
+  document.getElementById("numbers").value = "";
+  showToast("保存成功");
+  await loadAll();
+}
+
+async function deleteTicket(id) {
+  if (!confirm("确定删除这组号码吗？关联监控结果也会删除。")) return;
+
+  const res = await fetch(`/api/tickets/${id}`, {method: "DELETE"});
+  const data = await res.json();
+  if (!res.ok) {
+    showToast(data.error || "删除失败", "error");
+    return;
+  }
+
+  showToast("删除成功");
+  await loadAll();
+}
+
+async function runNow() {
+  const res = await fetch("/api/jobs/run-now", {method: "POST"});
+  const data = await res.json();
+  if (!res.ok) {
+    showToast(data.error || "执行失败", "error");
+    return;
+  }
+
+  showToast("执行成功，已完成最新一期比对");
+  await loadAll();
+}
+
+async function loadTickets() {
+  const res = await fetch("/api/tickets");
+  const list = await res.json();
+  document.getElementById("ticketCount").innerText = `${list.length} 组`;
+
+  document.getElementById("ticketTable").innerHTML = list.length ? list.map(item => `
+    <tr>
+      <td>${item.name}</td>
+      <td>${renderRedBalls(item.red_numbers)}</td>
+      <td><span class="ball blue">${item.blue_number}</span></td>
+      <td>${new Date(item.created_at).toLocaleString()}</td>
+      <td><button class="mini danger" onclick="deleteTicket(${item.id})">删除</button></td>
+    </tr>
+  `).join("") : `<tr><td colspan="5" class="empty">暂无号码，请先录入。</td></tr>`;
+}
+
+async function loadDraws() {
+  const res = await fetch("/api/draws");
+  const list = await res.json();
+
+  document.getElementById("drawTable").innerHTML = list.length ? list.map(item => `
+    <tr>
+      <td>${item.issue}</td>
+      <td>${item.draw_date || "-"}</td>
+      <td>${renderBalls(item.red_numbers, item.blue_number)}</td>
+      <td>${textMoney(item.sales_amount)}</td>
+      <td>${textMoney(item.pool_amount)}</td>
+    </tr>
+  `).join("") : `<tr><td colspan="5" class="empty">暂无开奖记录，可点击“立即执行监控”。</td></tr>`;
+}
+
+async function loadResults() {
+  const res = await fetch("/api/results");
+  const list = await res.json();
+
+  var checkIssue = "";
+  document.getElementById("resultTable").innerHTML = list.length ? list.map(item => {
+    const isWin = item.prize_level !== "未中奖";
+    let isChecked = false;
+    if (checkIssue !== "" && checkIssue !== item.draw.issue) {
+      isChecked = true;
+    }
+    checkIssue = item.draw.issue;
+    return (isChecked ? `<tr class="divider"><td colspan="9"></td></tr>` : "") + `
+      <tr>
+        <td>${item.draw.issue}</td>
+        <td>${item.draw.draw_date || "-"}</td>
+        <td>${item.ticket.name}</td>
+        <td>${renderBalls(item.draw.red_numbers, item.draw.blue_number)}</td>
+        <td>${item.red_hit}</td>
+        <td>${item.blue_hit ? "是" : "否"}</td>
+        <td><span class="status ${isWin ? "win" : "normal"}">${item.prize_level}</span></td>
+        <td>${money(item.prize_amount)}</td>
+        <td>${new Date(item.checked_at).toLocaleString()}</td>
+      </tr>
+    `;
+  }).join("") : `<tr><td colspan="9" class="empty">暂无监控结果。</td></tr>`;
+}
+
+async function loadAll() {
+  await Promise.all([loadTickets(), loadDraws(), loadResults()]);
+}
+
+loadAll();
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+ssq_monitor.db
+*.db
+*.sqlite
+*.log
+.DS_Store
+.idea/
+.vscode/
+dist/
